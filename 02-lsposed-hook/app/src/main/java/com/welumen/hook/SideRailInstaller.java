@@ -33,7 +33,13 @@ public final class SideRailInstaller {
         try {
             if (act == null || tabBox == null || installed.containsKey(act)) return;
             int childCount = tabBox.getChildCount();
-            if (childCount < 2 || childCount > 6) return;
+            MainHook.log("install: tabBox=" + tabBox.getClass().getName()
+                + " children=" + childCount + " tabBoxParent="
+                + (tabBox.getParent() == null ? "null" : tabBox.getParent().getClass().getSimpleName()));
+            if (childCount < 2 || childCount > 10) {
+                MainHook.log("install: children out of range " + childCount + " -> skip");
+                return;
+            }
 
             final int n = childCount;
             final String[] labels = new String[n];
@@ -72,7 +78,14 @@ public final class SideRailInstaller {
             // ---- 内容区右移腾位 ----
             final ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
             ViewGroup content = (ViewGroup) decor.findViewById(android.R.id.content);
-            if (content == null || content.getParent() == null) return;
+            MainHook.log("install: decor=" + decor.getClass().getName()
+                + " content=" + (content == null ? "null" : "found")
+                + " contentParent=" + (content == null || content.getParent() == null
+                    ? "null" : content.getParent().getClass().getName()));
+            if (content == null || content.getParent() == null) {
+                MainHook.log("install: content or parent missing -> skip");
+                return;
+            }
             final ViewGroup contentParent = (ViewGroup) content.getParent();
 
             // 外包一层 FrameLayout 用于平移（不改动微信内部层级引用）
