@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设计稿调色板 → WeChat 8.0.40 内部资源 ID 映射
+     右侧注释 = aapt2 生成 public.xml 后的实际资源名（以反编译确认的为准，占位名对齐 lumen 绿） -->
+<resources>
+    <!-- 品牌渐变绿 35E08A→07C160→059B4C（微信无原生渐变资源，渐变由 Hook 层 ShapeDrawable 实现，
+         此处只收敛所有纯色绿） -->
+    <color name="mm_chat_background_color">#F7F8FA</color>
+    <color name="chatting_ui_bg_color">#F7F8FA</color>
+    <color name="nav_page_bgcolor">#F7F8FA</color>
+
+    <!-- 主色绿 -->
+    <color name="send_btn_bg_color">#07C160</color>
+    <color name="chatting_input_send_button_color">#07C160</color>
+    <color name="voice_send_bg_color">#07C160</color>
+    <color name="more_panel_highlight_color">#0A9950</color>
+    <color name="link_color">#07C160</color>
+    <color name="mm_title_link_color">#07C160</color>
+
+    <!-- 气泡：对方 #FFFFFF / 自己 #95EC69 → 换成设计稿层色 -->
+    <color name="chat_from_bgcolor">#FFFFFF</color>
+    <color name="chat_to_bgcolor">#95EC69</color>
+
+    <!-- 红点角标 FA5151 -->
+    <color name="main_tab_dot_color">#FA5151</color>
+    <color name="badge_bg_color">#FA5151</color>
+    <color name="red_dot_color">#FA5151</color>
+
+    <!-- 文字层级 1D2129 / 4E5969 / 86909C -->
+    <color name="mm_title_text_color">#1D2129</color>
+    <color name="main_tab_text_normal_color">#86909C</color>
+    <color name="main_tab_text_selected_color">#07C160</color>
+    <color name="chat_time_color">#86909C</color>
+    <color name="secondary_text_color">#4E5969</color>
+    <color name="list_secondary_text_color">#4E5969</color>
+
+    <!-- 分割线 rgba(0,0,0,.08) -->
+    <color name="divider_color">#14000000</color>
+    <color name="list_divider_color">#14000000</color>
+    <color name="mm_divider_color">#14000000</color>
+
+    <!-- 输入区 / 搜索框底色 F2F3F5 -->
+    <color name="chatting_input_bg_color">#F2F3F5</color>
+    <color name="search_box_bg_color">#F2F3F5</color>
+    <color name="edittext_normal_bg_color">#F2F3F5</color>
+</resources>

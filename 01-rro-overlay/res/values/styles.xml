@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设计稿字体栈：Inter + Noto Sans SC；Android 侧收敛到 sans-serif-medium 层级 -->
+    <string name="app_name">微信</string>
+    <style name="MMTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/mm_chat_background_color</item>
+        <item name="android:colorPrimary">@color/send_btn_bg_color</item>
+        <item name="android:colorAccent">@color/send_btn_bg_color</item>
+    </style>
+    <style name="ChatPageTheme" parent="MMTheme">
+        <item name="android:windowBackground">@color/chatting_ui_bg_color</item>
+    </style>
+</resources>

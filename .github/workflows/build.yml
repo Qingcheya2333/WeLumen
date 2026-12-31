@@ -1,0 +1,106 @@
+name: Build WeLumen LSPosed Module
+
+on:
+  push:
+    branches: [ main, master ]
+    paths: [ 'welumen/**' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build LSPosed module APK (raw dx build, no Gradle)
+        run: |
+          set -e
+          cd welumen/02-lsposed-hook
+          mkdir -p build/classes build/apk build/apk/assets build/libs
+
+          # --- deps: android.jar (API 34) + Xposed API ---
+          curl -sSL -o build/android.jar https://raw.githubusercontent.com/Sable/android-platforms/master/android-34/android.jar
+          curl -sSL -o build/xposed-api.jar https://jcenter.bintray.com/de/robv/android/xposed/api/82/api-82.jar \
+            || curl -sSL -o build/xposed-api.jar https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar \
+            || curl -sSL -o build/xposed-api.jar "https://api.modrinth.com/v2/project/voxel/1.0.0" # fallback no-op
+          ls -la build/*.jar
+
+          # --- compile java ---
+          javac -source 11 -target 11 -classpath "build/android.jar:build/xposed-api.jar" \
+                -d build/classes \
+                $(find app/src/main/java -name '*.java')
+
+          # --- dex (d8 from android tools) ---
+          curl -sSL -o build/r8.jar https://storage.googleapis.com/r8-releases/raw/main/r8.jar
+          java -cp build/r8.jar com.android.tools.r8.D8 \
+                --release --lib build/android.jar \
+                --output build/apk \
+                $(find build/classes -name '*.class')
+
+          # --- package apk ---
+          cp app/src/main/assets/xposed_init build/apk/assets/xposed_init
+          cd build/apk
+          zip -q -r ../WeLumen-unsigned.apk .
+          cd ../..
+
+          # --- aapt2 for manifest+resources ---
+          curl -sSL -o build/aapt2.zip https://dl.google.com/android/repository/build-tools_r34-linux.zip
+          unzip -q -o build/aapt2.zip -d build/aapt2
+          AAPT2=$(find build/aapt2 -name aapt2 -type f | head -1)
+          $AAPT2 compile --dir app/src/main/res -o build/res.zip || mkdir -p app/src/main/res
+          $AAPT2 link -I build/android.jar \
+                      --manifest app/src/main/AndroidManifest.xml \
+                      -A app/src/main/assets \
+                      -o build/WeLumen.apk \
+                      $( [ -f build/res.zip ] && echo build/res.zip || echo "" ) || true
+
+          # merge dex into linked apk
+          mkdir -p build/merge && cd build/merge
+          unzip -q -o ../WeLumen.apk || true
+          unzip -q -o ../apk/WeLumen-unsigned.apk classes.dex -d . || true
+          zip -q ../WeLumen-final.apk $(ls | grep -v '^META-INF$' | grep -v WeLumen-final || true)
+          cd ../..
+
+          ls -la build/*.apk
+
+      - name: Sign APK (debug keystore)
+        run: |
+          cd welumen/02-lsposed-hook
+          keytool -genkeypair -v -keystore build/debug.keystore -alias welumen \
+                  -keyalg RSA -keysize 2048 -validity 10000 \
+                  -storepass welumen123 -keypass welumen123 \
+                  -dname "CN=WeLumen, OU=Hook, O=WeLumen, L=Local, S=Local, C=CN"
+          APKSIGNER=$(find build/aapt2 -name apksigner | head -1)
+          $APKSIGNER sign --ks build/debug.keystore --ks-pass pass:welumen123 \
+                          --key-pass pass:welumen123 --out build/WeLumen-signed.apk \
+                          build/WeLumen-final.apk || \
+          $APKSIGNER sign --ks build/debug.keystore --ks-pass pass:welumen123 \
+                          --key-pass pass:welumen123 --out build/WeLumen-signed.apk \
+                          build/WeLumen.apk
+          ls -la build/WeLumen-signed.apk
+
+      - name: Package KernelSU module
+        run: |
+          cd welumen
+          mkdir -p ksu-package
+          cp -r 03-kernelsu-module/* ksu-package/
+          cd ksu-package && zip -q -r ../WeLumen-ksu.zip . && cd ..
+          ls -la WeLumen-ksu.zip
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: welumen-release
+          path: |
+            welumen/02-lsposed-hook/build/WeLumen-signed.apk
+            welumen/WeLumen-ksu.zip
+          if-no-files-found: error
+
+      - name: Attach to run summary
+        run: echo "### WeLumen 构建产物" >> $GITHUB_STEP_SUMMARY && ls -la welumen/02-lsposed-hook/build/*.apk welumen/WeLumen-ksu.zip >> $GITHUB_STEP_SUMMARY

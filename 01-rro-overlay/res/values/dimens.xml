@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 底部 Tab 尺寸收敛：设计稿 rail 74dp 图标位 / 48dp 高亮条 -->
+    <dimen name="main_tab_icon_size">24dp</dimen>
+    <dimen name="main_tab_text_size">14.5sp</dimen>
+    <dimen name="mm_list_item_height">60dp</dimen>
+    <!-- 聊天列表头像 42dp 圆角 12dp（微信原 48dp 方角） -->
+    <dimen name="chat_item_avatar_size">42dp</dimen>
+    <!-- 气泡圆角 13dp（微信原 8dp） -->
+    <dimen name="chat_bubble_radius">13dp</dimen>
+    <dimen name="chat_from_bubble_radius">13dp</dimen>
+    <dimen name="chat_to_bubble_radius">13dp</dimen>
+    <dimen name="chat_msg_spacing">14dp</dimen>
+</resources>

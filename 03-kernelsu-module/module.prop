@@ -1,0 +1,6 @@
+id=WeLumen
+name=WeLumen · WeChat Lumen Glass Theme
+version=v1.0
+versionCode=1
+author=lead
+description=RRO 资源覆盖 + LSPosed 内存级 UI Hook 双通道；设计还原 lumen 浅色毛玻璃。RRO 负责纯色/尺寸收敛，Hook 负责毛玻璃/渐变/动效。
