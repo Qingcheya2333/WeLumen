@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euxo pipefail
           cd 02-lsposed-hook
-          mkdir -p build/stubs build/classes build/apk build/out
+          mkdir -p build/classes build/out
 
           # ---------- 1. android.jar (API 34, official Google platform package) ----------
           curl -sSL -o build/plat.zip https://dl.google.com/android/repository/platform-34-ext7_r03.zip
@@ -30,87 +30,14 @@ jobs:
             cp $(find build/plat -name android.jar -path '*34*' | head -1) build/android.jar
           test -s build/android.jar && unzip -l build/android.jar | grep -q "graphics/GradientDrawable" && echo "android.jar OK"
 
-          # ---------- 2. Xposed API stubs (compileOnly; LSPosed 2.x injects real impl at runtime) ----------
-          mkdir -p build/stubs/de/robv/android/xposed/callbacks
-          cat > build/stubs/de/robv/android/xposed/XC_MethodHook.java <<'EOF'
-          package de.robv.android.xposed;
-          import java.lang.reflect.Member;
-          public abstract class XC_MethodHook {
-              public XC_MethodHook() {}
-              public XC_MethodHook(int priority) {}
-              protected void beforeHookedMethod(MethodHookParam param) throws Throwable {}
-              protected void afterHookedMethod(MethodHookParam param) throws Throwable {}
-              public static class MethodHookParam {
-                  public Member method;
-                  public Object thisObject;
-                  public Object[] args;
-                  private Object result = null;
-                  private Throwable throwable = null;
-                  public boolean returnEarly = false;
-                  public Object getResult() { return result; }
-                  public void setResult(Object result) { this.result = result; this.returnEarly = true; }
-                  public Throwable getThrowable() { return throwable; }
-                  public void setThrowable(Throwable t) { this.throwable = t; this.returnEarly = true; }
-                  public Object getResultOrThrowable() throws Throwable {
-                      if (throwable != null) throw throwable;
-                      return result;
-                  }
-              }
-              public static class Unhook { public Member getHookedMethod() { return null; } public void unhook() {} }
-          }
-          EOF
-          cat > build/stubs/de/robv/android/xposed/XC_MethodReplacement.java <<'EOF'
-          package de.robv.android.xposed;
-          public abstract class XC_MethodReplacement extends XC_MethodHook {
-              protected abstract Object replaceHookedMethod(MethodHookParam param) throws Throwable;
-              @Override protected final void beforeHookedMethod(MethodHookParam param) throws Throwable { throw new UnsupportedOperationException(); }
-              @Override protected final void afterHookedMethod(MethodHookParam param) throws Throwable { throw new UnsupportedOperationException(); }
-          }
-          EOF
-          cat > build/stubs/de/robv/android/xposed/callbacks/XC_LoadPackage.java <<'EOF'
-          package de.robv.android.xposed.callbacks;
-          public class XC_LoadPackage {
-              public static class LoadPackageParam {
-                  public String packageName;
-                  public String processName;
-                  public ClassLoader classLoader;
-                  public boolean isFirstApplication;
-              }
-          }
-          EOF
-          cat > build/stubs/de/robv/android/xposed/IXposedHookLoadPackage.java <<'EOF'
-          package de.robv.android.xposed;
-          import de.robv.android.xposed.callbacks.XC_LoadPackage;
-          public interface IXposedHookLoadPackage {
-              void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable;
-          }
-          EOF
-          cat > build/stubs/de/robv/android/xposed/XposedBridge.java <<'EOF'
-          package de.robv.android.xposed;
-          import java.lang.reflect.Constructor;
-          import java.lang.reflect.Member;
-          import java.lang.reflect.Method;
-          public final class XposedBridge {
-              public static void log(String text) {}
-              public static void log(Throwable t) {}
-              public static XC_MethodHook.Unhook hookMethod(Member method, XC_MethodHook callback) { return null; }
-              public static XC_MethodHook.Unhook hookAllMethods(Class<?> clazz, String methodName, XC_MethodHook callback) { return null; }
-              public static XC_MethodHook.Unhook hookAllConstructors(Class<?> clazz, XC_MethodHook callback) { return null; }
-          }
-          EOF
-          cat > build/stubs/de/robv/android/xposed/XposedHelpers.java <<'EOF'
-          package de.robv.android.xposed;
-          import java.lang.reflect.ClassLoader;
-          public final class XposedHelpers {
-              public static Object findAndHookMethod(String className, ClassLoader classLoader, String methodName, Object... parameterTypesAndCallback) { return null; }
-              public static Object findAndHookMethod(Class<?> clazz, String methodName, Object... parameterTypesAndCallback) { return null; }
-              public static XC_MethodHook.Unhook hookAllMethods(Class<?> clazz, String methodName, XC_MethodHook callback) { return null; }
-          }
-          EOF
+          # ---------- 2. libxposed API 102 jar (real, compileOnly) ----------
+          curl -sSL -o build/api.aar https://repo1.maven.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.aar
+          unzip -q -o build/api.aar classes.jar -d build/lx
+          mv build/lx/classes.jar build/libxposed-api.jar
 
           # ---------- 3. compile app classes only ----------
           javac -source 11 -target 11 -nowarn \
-            -classpath "build/android.jar:build/stubs" \
+            -classpath "build/android.jar:build/libxposed-api.jar" \
             -d build/classes \
             $(find app/src/main/java -name '*.java')
 
@@ -129,14 +56,16 @@ jobs:
           "$AAPT2" compile --dir app/src/main/res -o build/res.zip 2>/dev/null || true
           "$AAPT2" link -I build/android.jar \
             --manifest app/src/main/AndroidManifest.xml \
-            -A app/src/main/assets \
             -o build/base.apk \
             $([ -f build/res.zip ] && echo build/res.zip)
 
-          # ---------- 6. insert classes.dex ----------
+          # ---------- 6. insert classes.dex + META-INF/xposed (API 102 metadata at APK root) ----------
           cd build
           cp base.apk WeLumen-unsigned.apk
           zip -q -j WeLumen-unsigned.apk out/classes.dex
+          mkdir -p meta/META-INF/xposed
+          cp -r ../xposed-meta/META-INF/xposed/* meta/META-INF/xposed/
+          cd meta && zip -q -r ../WeLumen-unsigned.apk META-INF && cd ..
           cd ..
 
           # ---------- 7. zipalign + sign ----------

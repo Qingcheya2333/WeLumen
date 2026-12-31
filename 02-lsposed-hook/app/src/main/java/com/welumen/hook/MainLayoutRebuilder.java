@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import de.robv.android.xposed.XposedBridge;
+
 
 /**
  * 主界面布局重构 —— 把微信 Launcher 界面的视图树拆开重排成设计稿结构：
@@ -51,7 +51,7 @@ public final class MainLayoutRebuilder {
             try {
                 tabParent.removeView(tabBox);
                 removedTabBox = tabBox;
-                XposedBridge.log(TAG + ": bottom tab removed from tree");
+                MainHook.log("bottom tab removed from tree");
             } catch (Throwable t) {
                 // fallback：不摘，压成 0 高
                 tabBox.setVisibility(View.GONE);
@@ -59,7 +59,7 @@ public final class MainLayoutRebuilder {
                     ViewGroup.LayoutParams.MATCH_PARENT, 0);
                 tabBox.setLayoutParams(lp0);
                 removedTabBox = tabBox;
-                XposedBridge.log(TAG + ": remove failed, fallback to 0-height GONE: " + t);
+                MainHook.log("remove failed, fallback to 0-height GONE: " + t);
             }
 
             // ---- 2. 顶栏原位重构 ----
@@ -89,9 +89,9 @@ public final class MainLayoutRebuilder {
                 shift.setElevation(MainHook.dp(root, 6)); // 面板浮起投影感
             }
 
-            XposedBridge.log(TAG + ": layout rebuilt (rail=" + MainHook.dp(root, SideRailView.W_NARROW) + "px)");
+            MainHook.log("layout rebuilt (rail=" + MainHook.dp(root, SideRailView.W_NARROW) + "px)");
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " rebuild: " + t);
+            MainHook.log("rebuild: " + t);
         }
     }
 
@@ -164,7 +164,7 @@ public final class MainLayoutRebuilder {
                 bar.addView(kicker, Math.max(0, idx), klp);
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " restyleTopBar: " + t);
+            MainHook.log("restyleTopBar: " + t);
         }
     }
 
@@ -181,7 +181,7 @@ public final class MainLayoutRebuilder {
             rebuild(act, (ViewGroup) rootV, tabBox);
             return true;
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " tryRebuild: " + t);
+            MainHook.log("tryRebuild: " + t);
             return false;
         }
     }

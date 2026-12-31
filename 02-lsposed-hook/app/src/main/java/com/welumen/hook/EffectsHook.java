@@ -12,7 +12,7 @@ import java.lang.ref.WeakReference;
 import java.util.HashSet;
 import java.util.Set;
 
-import de.robv.android.xposed.XposedBridge;
+
 
 /**
  * WeLumen 动效层 —— 对照 design-ref.html：
@@ -64,7 +64,7 @@ public final class EffectsHook {
                 } catch (Throwable t) { /* ignore */ }
             });
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " chatSlideIn: " + t);
+            MainHook.log("chatSlideIn: " + t);
         }
     }
 
@@ -87,7 +87,7 @@ public final class EffectsHook {
                   .setStartDelay(Math.min(index, 24) * 58L)
                   .start();
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " msgSpring: " + t);
+            MainHook.log("msgSpring: " + t);
         }
     }
 
@@ -111,7 +111,7 @@ public final class EffectsHook {
                  .start();
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " riseStagger: " + t);
+            MainHook.log("riseStagger: " + t);
         }
     }
 
@@ -133,7 +133,7 @@ public final class EffectsHook {
             });
             if (hit[0] != null) SideRailInstaller.install(act, hit[0]);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " tryTabRise: " + t);
+            MainHook.log("tryTabRise: " + t);
         }
     }
 
@@ -158,7 +158,7 @@ public final class EffectsHook {
             tv.setPadding(MainHook.dp(tv, 8), MainHook.dp(tv, 3),
                           MainHook.dp(tv, 8), MainHook.dp(tv, 3));
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " dayPill: " + t);
+            MainHook.log("dayPill: " + t);
         }
     }
 }

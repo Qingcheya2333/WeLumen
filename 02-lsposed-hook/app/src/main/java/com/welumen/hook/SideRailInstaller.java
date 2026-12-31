@@ -9,7 +9,7 @@ import android.widget.TextView;
 
 import java.lang.reflect.Field;
 
-import de.robv.android.xposed.XposedBridge;
+
 
 /**
  * 侧栏安装器 —— 把微信主界面底部 Tab 替换为 design-ref.html 的左侧竖栏：
@@ -46,7 +46,7 @@ public final class SideRailInstaller {
                 // 捕获点击：包装 performClick
                 clicks[idx] = () -> {
                     try { tab.performClick(); } catch (Throwable t) {
-                        XposedBridge.log(TAG + " click[" + idx + "]: " + t);
+                        MainHook.log("click[" + idx + "]: " + t);
                     }
                 };
                 // 捕获图标/文字：扫子树取第一个非空 Drawable 与 TextView
@@ -138,9 +138,9 @@ public final class SideRailInstaller {
             // 重构成功时 MainLayoutRebuilder 已给 shift 设 leftMargin = railW；
             // 失败时退回平移方案。
 
-            XposedBridge.log(TAG + ": rail installed, " + n + " tabs captured");
+            MainHook.log("rail installed, " + n + " tabs captured");
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " install: " + t);
+            MainHook.log("install: " + t);
         }
     }
 

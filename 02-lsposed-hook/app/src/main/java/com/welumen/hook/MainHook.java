@@ -2,7 +2,6 @@ package com.welumen.hook;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.res.Resources;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -18,6 +17,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -25,58 +25,58 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.TextView;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XC_MethodReplacement;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedModule;
+import io.github.libxposed.api.XposedModuleInterface;
 
 /**
- * WeLumen — 微信「lumen 浅色毛玻璃」主题 Hook。
+ * WeLumen — 微信「lumen 浅色毛玻璃」主题 Hook · libxposed API 102 版。
+ *
+ * 与旧版（de.robv.android.xposed）的差别：
+ *  - 入口改为 extends XposedModule，生命周期回调 onPackageLoaded / onPackageReady
+ *  - 打点改为 hook(Executable).intercept(Hooker)；方法里先 chain.proceed() 拿原结果再做事
+ *  - 日志改 log(Log.INFO, TAG, msg)
+ *  - 打包元数据改 META-INF/xposed/{java_init.list,module.prop,scope.list}
  *
  * 设计还原点（对照 design-ref.html）：
  *  - 全局底色 F7F8FA，层色 F2F3F5，分割线 8% 黑
- *  - 聊天页单独毛玻璃：绿色径向微光 + backdrop blur（通过 WindowManager 前景模糊 / 自绘 overlay 实现）
- *  - 气泡：自己 #95EC69 → #07C160 纯色，圆角 13dp；对方白底细阴影
+ *  - 聊天页毛玻璃：绿色径向微光 + FLAG_BLUR_BEHIND
+ *  - 气泡：自己 #95EC69，圆角 13dp；对方白底
  *  - 角标 #FA5151、品牌绿 #07C160
- *  - 列表头像 42dp 圆角 12dp
- *  - 微信原始布局一律不替换，只改 tint / background / paint 属性 → 不破坏功能
- *
- * 所有定位走「资源名→id→View 反查」特征匹配，不写死混淆类名，跨版本可用。
+ *  - 头像 42dp / 圆角 12dp
  */
-public final class MainHook implements IXposedHookLoadPackage {
+public final class MainHook extends XposedModule implements XposedModuleInterface {
 
     static final String TAG = "WeLumen";
 
     // ---- 设计调色板 ----
-    static final int C_BG        = 0xFFF7F8FA;  // 页面底
-    static final int C_LAYER     = 0xFFF2F3F5;  // 二级层 / 输入框
-    static final int C_LINE      = 0x14000000;  // 分割线
+    static final int C_BG        = 0xFFF7F8FA;
+    static final int C_LAYER     = 0xFFF2F3F5;
+    static final int C_LINE      = 0x14000000;
     static final int C_TXT_1     = 0xFF1D2129;
     static final int C_TXT_2     = 0xFF4E5969;
     static final int C_TXT_3     = 0xFF86909C;
     static final int C_GREEN     = 0xFF07C160;
-    static final int C_GREEN_HI  = 0xFF35E08A;  // 渐变亮端
-    static final int C_GREEN_LO  = 0xFF059B4C;  // 渐变暗端
-    static final int C_RED       = 0xFFFA5151;  // 角标
-    static final int C_BUBBLE_ME = 0xFF95EC69;  // 自己气泡
+    static final int C_GREEN_HI  = 0xFF35E08A;
+    static final int C_GREEN_LO  = 0xFF059B4C;
+    static final int C_RED       = 0xFFFA5151;
+    static final int C_BUBBLE_ME = 0xFF95EC69;
     static final int C_WHITE     = 0xFFFFFFFF;
 
-    static final int R_BUBBLE_DP = 13;          // 设计稿 .bub border-radius
+    static final int R_BUBBLE_DP = 13;
     static final int R_AVATAR_DP = 12;
     static final int S_AVATAR_DP = 42;
+
+    /** 模块父类实例的静态引用，供其它类打日志（由 onPackageLoaded 赋值） */
+    private static XposedModule SELF;
 
     /**
      * fork 阶段主线程 Looper 尚未就绪（LSPosed 在 Zygote forkAndSpecialize 里回调
@@ -86,108 +86,208 @@ public final class MainHook implements IXposedHookLoadPackage {
     private static Handler main() {
         return new Handler(Looper.getMainLooper());
     }
-    /** 已处理的 activity → 防重复注入 */
-    private static final ConcurrentHashMap<String, Boolean> injected = new ConcurrentHashMap<>();
 
-    @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpp) {
-        if (!"com.tencent.mm".equals(lpp.packageName)) return;
-        XposedBridge.log(TAG + ": loaded into " + lpp.packageName);
-        hookAllActivities(lpp);
-        hookBubbleRes(lpp);
-        hookTabBadge(lpp);
-        hookAvatarClipping(lpp);
-        hookLayoutInflater(lpp);
+    /** 全局日志：API 102 用 XposedInterface.log(int, tag, msg) */
+    static void log(String msg) {
+        try {
+            if (SELF != null) SELF.log(Log.INFO, TAG, msg);
+            else Log.i(TAG, msg);
+        } catch (Throwable ignored) {}
+    }
+
+    static void log(String msg, Throwable t) {
+        try {
+            if (SELF != null) SELF.log(Log.ERROR, TAG, msg, t);
+            else Log.e(TAG, msg, t);
+        } catch (Throwable ignored) {}
     }
 
     // =====================================================================
-    // 1. Activity 级别：windowBackground / 状态栏 / 毛玻璃 overlay
+    // 生命周期（API 102）：
+    //  onModuleLoaded  —— 模块在进程里被创建（此时只能拿进程名）
+    //  onPackageReady  —— 包 ClassLoader 就绪，开始挂 Hook
     // =====================================================================
-    private void hookAllActivities(XC_LoadPackage.LoadPackageParam lpp) {
-        XposedBridge.hookAllConstructors(Activity.class, new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                Activity act = (Activity) param.thisObject;
-                if (act == null) return;
+    @Override
+    public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
+        super.onModuleLoaded(param);
+        SELF = this;
+        log("module loaded in process " + param.getProcessName());
+    }
+
+    private volatile boolean installed = false;
+
+    @Override
+    public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        super.onPackageReady(param);
+        if (!"com.tencent.mm".equals(param.getPackageName())) return;
+        if (installed) return;
+        installed = true;
+        SELF = this;
+        log("WeLumen(API102) package ready: " + param.getPackageName());
+        try {
+            hookAllActivities(param.getClassLoader());
+            hookBubbleRes();
+            hookTabBadge();
+            hookAvatarClipping();
+            hookLayoutInflater();
+        } catch (Throwable t) {
+            log("onPackageReady failed", t);
+        }
+    }
+
+    // =====================================================================
+    // 工具：把一个方法的所有重载都挂上 Hooker
+    // =====================================================================
+    private static Constructor<?>[] ctorsOf(Class<?> c) {
+        return c.getDeclaredConstructors();
+    }
+
+    private static Method[] methodsNamed(Class<?> c, String name) {
+        java.util.List<Method> out = new java.util.ArrayList<>();
+        for (Method m : c.getDeclaredMethods()) if (m.getName().equals(name)) out.add(m);
+        return out.toArray(new Method[0]);
+    }
+
+    /** 挂一个「方法正常执行后」的钩子：先 proceed 拿原结果，再跑 after；不改结果 */
+    private void hookAfter(Executable exe, final java.util.function.BiConsumer<Object, Object[]> after) {
+        try {
+            hook(exe).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept((XposedInterface.Hooker) chain -> {
+                    Object result = chain.proceed();
+                    try {
+                        after.accept(chain.getThisObject(),
+                            chain.getArgs().toArray(new Object[0]));
+                    } catch (Throwable t) {
+                        log("hookAfter callback failed", t);
+                    }
+                    return result;
+                });
+        } catch (Throwable t) {
+            log("hookAfter failed on " + exe, t);
+        }
+    }
+
+    /**
+     * 挂一个「改参数」的钩子（API 102 的 chain.getArgs() 不可变，改参数必须走 proceed(newArgs)）。
+     * mapper 返回 null = 不改参数；返回新数组 = 用新参数继续调用原方法。
+     * 注意：绝对不要在回调里再调用被 Hook 的同一个方法（会递归进同一个 hook 死循环）。
+     */
+    private void hookBeforeArgs(Executable exe, final java.util.function.Function<Object[], Object[]> mapper) {
+        try {
+            hook(exe).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept((XposedInterface.Hooker) chain -> {
+                    Object[] orig = chain.getArgs().toArray(new Object[0]);
+                    Object[] next = orig;
+                    try {
+                        Object[] m = mapper.apply(orig);
+                        if (m != null) next = m;
+                    } catch (Throwable t) {
+                        log("hookBeforeArgs callback failed", t);
+                    }
+                    return chain.proceed(next);
+                });
+        } catch (Throwable t) {
+            log("hookBeforeArgs failed on " + exe, t);
+        }
+    }
+
+    /** 同上，但把 thisObject 一起交给 mapper（用于按 View id 判断要不要改参数） */
+    private void hookBeforeArgsWithThis(Executable exe,
+            final java.util.function.BiFunction<Object, Object[], Object[]> mapper) {
+        try {
+            hook(exe).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept((XposedInterface.Hooker) chain -> {
+                    Object self = chain.getThisObject();
+                    Object[] orig = chain.getArgs().toArray(new Object[0]);
+                    Object[] next = orig;
+                    try {
+                        Object[] m = mapper.apply(self, orig);
+                        if (m != null) next = m;
+                    } catch (Throwable t) {
+                        log("hookBeforeArgsWithThis callback failed", t);
+                    }
+                    return chain.proceed(next);
+                });
+        } catch (Throwable t) {
+            log("hookBeforeArgsWithThis failed on " + exe, t);
+        }
+    }
+
+    // =====================================================================
+    // 1. Activity：onResume 时给 window 调色 + 挂毛玻璃；聊天页额外重绘气泡
+    //    （不用构造器 Hook：API 102 下构造器回调里 chain.getThisObject 的时机语义
+    //      与旧 API 不同，改用 onResume 的 getThisObject 一定拿到实例）
+    // =====================================================================
+    private void hookAllActivities(ClassLoader cl) {
+        for (Method m : methodsNamed(Activity.class, "onResume")) {
+            hookAfter(m, (self, args) -> {
+                if (!(self instanceof Activity)) return;
+                Activity act = (Activity) self;
                 String cls = act.getClass().getName();
-                if (injected.putIfAbsent(cls, Boolean.TRUE) != null) return;
-                // 微信所有 UI Activity 继承自 MMActivity/MMFragmentActivity，
-                // 这里不依赖具体名字：凡是能拿到 Window 的 Activity 都过一遍。
-                main().postDelayed(() -> safe("tint-window:" + cls, () -> {
-                tintWindow(act, cls);
-                // 主界面（非聊天页）做 Tab itemRise 逐条浮起（仅首帧，弱引用去重）
-                if (!isChatActivity(cls)) {
-                    try { EffectsHook.tryTabRise(act); } catch (Throwable t) { XposedBridge.log(TAG + " fx-tabrise: " + t); }
-                }
-            }), 60);
-            }
-        });
+                main().post(() -> safe("onResume:" + cls, () -> {
+                    tintWindow(act, cls);
+                    if (isChatActivity(cls)) {
+                        restyleBubbles(act);
+                    } else {
+                        try { EffectsHook.tryTabRise(act); } catch (Throwable t) { log("fx-tabrise: " + t); }
+                    }
+                }));
+            });
+        }
     }
 
     private void tintWindow(Activity act, String cls) {
         try {
             Window w = act.getWindow();
             if (w == null) return;
-            // 浅色状态栏 + 背景色
             View decor = w.getDecorView();
             int vis = decor.getSystemUiVisibility();
             vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             decor.setSystemUiVisibility(vis);
             w.setBackgroundDrawable(new ColorDrawable(C_BG));
-            // 聊天页才挂毛玻璃
             if (isChatActivity(cls)) attachGlassOverlay(act, w, decor);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " tintWindow: " + t);
+            log("tintWindow: " + t);
         }
     }
 
     private boolean isChatActivity(String cls) {
-        // 特征匹配：微信聊天页类名一直是 Boot/Chatting 系
         return cls.contains("ChattingUI")
             || cls.contains("Chatting")
             || (cls.contains("boot") && cls.contains("Chat"));
     }
 
-    /**
-     * 聊天页毛玻璃：往 DecorView 最底层塞一层自绘 View，持续带绿色径向微光 + 高斯噪点，
-     * 真实 backdrop blur 用 WindowManager.LayoutParams.FLAG_BLUR_BEHIND（Android 12+ 生效），
-     * 低版本降级为纯色层——不碰任何微信原始 View。
-     */
     private void attachGlassOverlay(Activity act, Window w, View decor) {
         try {
             ViewGroup root = (ViewGroup) decor;
+            if (root.findViewWithTag("welumen-glass") != null) return; // onResume 多次触发时只插一次
             GlassView glass = new GlassView(act);
+            glass.setTag("welumen-glass");
             glass.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            // 插到 index 0 = 最底层，微信内容画在其上 → 透出微光
             root.addView(glass, 0);
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 android.view.WindowManager.LayoutParams lp = w.getAttributes();
                 lp.flags |= android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                // blurBehindRadius 是 API 31 字段，部分 android.jar 编译签名不全 → 反射写
                 try {
-                    java.lang.reflect.Field f = android.view.WindowManager.LayoutParams.class
+                    Field f = android.view.WindowManager.LayoutParams.class
                         .getField("blurBehindRadius");
-                    f.setInt(lp, 60); // 设计稿 blur(8px)@1x → 等效 60 物理像素
+                    f.setInt(lp, 60);
                 } catch (Throwable ignored) {}
                 w.setAttributes(lp);
-                try {
-                    // Android 12+ cross-window blur tint
-                    w.setBackgroundBlurRadius(60);
-                } catch (Throwable ignored) {}
+                try { w.setBackgroundBlurRadius(60); } catch (Throwable ignored) {}
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " attachGlassOverlay: " + t);
+            log("attachGlassOverlay: " + t);
         }
     }
 
-    /** 自绘毛玻璃底：绿色径向微光（对齐设计稿 body::before 的 radial-gradient 叠层） */
     static final class GlassView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         GlassView(Context c) { super(c); setWillNotDraw(false); }
         @Override protected void onDraw(Canvas cv) {
             int w = getWidth(), h = getHeight();
             cv.drawColor(C_BG);
-            // 三层径向：绿 12% 左上 / 紫 8% 右上 / 深绿 6% 右下（对齐设计稿）
             drawRadial(cv, w * 0.18f, h * 0.14f, Math.max(w, h) * 0.55f, 0x1F07C160);
             drawRadial(cv, w * 0.86f, h * 0.22f, Math.max(w, h) * 0.45f, 0x148B6CFF);
             drawRadial(cv, w * 0.62f, h * 0.96f, Math.max(w, h) * 0.55f, 0x0F078C60);
@@ -201,29 +301,21 @@ public final class MainHook implements IXposedHookLoadPackage {
     }
 
     // =====================================================================
-    // 2. 气泡：ID 反查 + 背景 Drawable 替换（白/绿 13dp 圆角 + 微阴影）
+    // 2. 气泡 + 聊天页动效
     // =====================================================================
-    private void hookBubbleRes(XC_LoadPackage.LoadPackageParam lpp) {
-        // 真正的替换点：Activity onResume 后统一扫描 ViewTree
-        XposedBridge.hookAllMethods(Activity.class, "onResume", new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                Activity act = (Activity) param.thisObject;
-                if (act == null || !isChatActivity(act.getClass().getName())) return;
-                main().post(() -> safe("bubbles", () -> restyleBubbles(act)));
-            }
-        });
-        // 动效：聊天页 onResume 时做滑入 + 气泡 msgSpring（气泡序号按列表顺序 stagger）
-        XposedBridge.hookAllMethods(Activity.class, "onWindowFocusChanged", new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                Object a0 = param.args != null && param.args.length > 0 ? param.args[0] : null;
-                Activity act = (Activity) param.thisObject;
-                if (act == null || !Boolean.TRUE.equals(a0)) return;
+    private void hookBubbleRes() {
+        for (Method m : methodsNamed(Activity.class, "onWindowFocusChanged")) {
+            hookAfter(m, (self, args) -> {
+                if (!(self instanceof Activity)) return;
+                Activity act = (Activity) self;
+                if (args.length < 1 || !Boolean.TRUE.equals(args[0])) return;
                 if (!isChatActivity(act.getClass().getName())) return;
                 main().post(() -> safe("fx-slide", () -> {
-                    try { EffectsHook.chatSlideIn(act, act.getWindow().getDecorView()); } catch (Throwable t) { XposedBridge.log(TAG + " fx-slide: " + t); }
+                    try { EffectsHook.chatSlideIn(act, act.getWindow().getDecorView()); }
+                    catch (Throwable t) { log("fx-slide: " + t); }
                 }));
-            }
-        });
+            });
+        }
     }
 
     private void restyleBubbles(Activity act) {
@@ -233,13 +325,8 @@ public final class MainHook implements IXposedHookLoadPackage {
             walk(root, v -> {
                 if (!(v instanceof TextView)) return;
                 TextView tv = (TextView) v;
-                // 气泡 TextView 特征：微信消息体用无 Ellipsize 长文本
-                CharSequence txt = tv.getText();
-                Object tag = tv.getTag();
-                int id = tv.getId();
-                String rn = idOrName(act, id);
+                String rn = idOrName(act, tv.getId());
                 if (rn == null) return;
-                // 只处理微信自身资源名中带 chat / bubble / msg 的 TextView
                 if (rn.contains("chat") || rn.contains("bubble") || rn.contains("msg")) {
                     restyleBubble(tv, rn);
                     EffectsHook.msgSpring(tv, idx[0]++);
@@ -248,7 +335,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " restyleBubbles: " + t);
+            log("restyleBubbles: " + t);
         }
     }
 
@@ -257,12 +344,9 @@ public final class MainHook implements IXposedHookLoadPackage {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(mine ? C_BUBBLE_ME : C_WHITE);
         gd.setCornerRadius(dp(tv, R_BUBBLE_DP));
-        // 对齐设计稿 .msg.me .bub
-        tv.setTextColor(mine ? C_TXT_1 : C_TXT_1);
-        // 微阴影：0 2px 6px -3px rgba(0,0,0,.15)
+        tv.setTextColor(C_TXT_1);
         LayerDrawable wrap = shadowed(gd, 0x26000000, dp(tv, 2), dp(tv, 4), dp(tv, 2));
         if (mine) {
-            // 设计稿自己气泡右上角小圆角收得更紧 → .bub 8px 圆角，这里取 13dp 均匀
             gd.setCornerRadii(new float[]{
                 dp(tv, 13), dp(tv, 13), dp(tv, 4), dp(tv, 4),
                 dp(tv, 13), dp(tv, 13), dp(tv, 13), dp(tv, 13)});
@@ -272,50 +356,49 @@ public final class MainHook implements IXposedHookLoadPackage {
         tv.setPadding(padL, padT, padL, padT);
     }
 
-    /** 简易阴影包装：用 InsetDrawable 预留投影区，配合 View 自带 outline 呈现柔和投影 */
     static LayerDrawable shadowed(Drawable inner, int shadowColor, int dy, int blur, int inset) {
-        // Android View 直接画 Shadow 不可行，改用双层 Layer + 半透明描边近似，
-        // 真实投影留给 outlineAmbientShadowColor（Android 9+ View API）
         InsetDrawable wrap = new InsetDrawable(inner, 0, dy, 0, inset);
-        LayerDrawable ld = new LayerDrawable(new Drawable[]{ new ColorDrawable(shadowColor), wrap });
-        return ld;
+        return new LayerDrawable(new Drawable[]{ new ColorDrawable(shadowColor), wrap });
     }
 
     // =====================================================================
-    // 3. 底部 Tab 角标：红点收敛 #FA5151 + 渐变绿选中态
+    // 3. 角标 + Tab 文字色
     // =====================================================================
-    private void hookTabBadge(XC_LoadPackage.LoadPackageParam lpp) {
-        // 微信 tab 用 Launcher/UIBottom 系自定义 View，走 View.setBackground 兜底
-        XC_MethodHook bgHook = new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                View v = (View) param.thisObject;
-                String rn = idOrName(v.getContext(), v.getId());
-                if (rn != null && (rn.contains("badge") || rn.contains("dot") || rn.contains("tip")
-                                   || rn.contains("tipcnt"))) {
-                    GradientDrawable g = new GradientDrawable();
-                    g.setColor(C_RED);
-                    g.setCornerRadius(dp(v, 9));
-                    param.args[0] = g;
-                }
-            }
-        };
+    private void hookTabBadge() {
         for (Class<?> c : new Class<?>[]{View.class, TextView.class, ImageView.class}) {
-            try { XposedBridge.hookAllMethods(c, "setBackground", bgHook); } catch (Throwable ignored) {}
-            try { XposedBridge.hookAllMethods(c, "setBackgroundDrawable", bgHook); } catch (Throwable ignored) {}
-        }
-        // Tab 文字颜色：捕获资源里 name 含 tab 的 TextView 变色
-        XposedBridge.hookAllMethods(TextView.class, "setTextColor", new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                TextView tv = (TextView) param.thisObject;
-                String rn = idOrName(tv.getContext(), tv.getId());
-                if (rn == null) return;
-                if (rn.contains("main_tab") || rn.contains("tab_text")) {
-                    // 选中态色由微信自己传，我们拦截非绿的暗态 → 灰 86909C
-                    int orig = (Integer) param.args[0];
-                    if (!isGreenish(orig)) param.args[0] = C_TXT_3;
+            for (String name : new String[]{"setBackground", "setBackgroundDrawable"}) {
+                for (Method m : methodsNamed(c, name)) {
+                    hookBeforeArgsWithThis(m, (self, args) -> {
+                        if (!(self instanceof View) || args.length < 1) return null;
+                        View v = (View) self;
+                        String rn = idOrName(v.getContext(), v.getId());
+                        if (rn != null && (rn.contains("badge") || rn.contains("dot")
+                                || rn.contains("tip") || rn.contains("tipcnt"))) {
+                            GradientDrawable g = new GradientDrawable();
+                            g.setColor(C_RED);
+                            g.setCornerRadius(dp(v, 9));
+                            return new Object[]{ g };
+                        }
+                        return null;
+                    });
                 }
             }
-        });
+        }
+        for (Method m : methodsNamed(TextView.class, "setTextColor")) {
+            hookBeforeArgsWithThis(m, (self, args) -> {
+                if (!(self instanceof TextView) || args.length < 1) return null;
+                TextView tv = (TextView) self;
+                String rn = idOrName(tv.getContext(), tv.getId());
+                if (rn == null) return null;
+                if (rn.contains("main_tab") || rn.contains("tab_text")) {
+                    if (args[0] instanceof Integer) {
+                        int orig = (Integer) args[0];
+                        if (!isGreenish(orig)) return new Object[]{ C_TXT_3 };
+                    }
+                }
+                return null;
+            });
+        }
     }
 
     static boolean isGreenish(int c) {
@@ -324,32 +407,25 @@ public final class MainHook implements IXposedHookLoadPackage {
     }
 
     // =====================================================================
-    // 4. 头像圆角：微信圆头像 → 设计稿 12dp 圆角矩形
+    // 4. 头像圆角
     // =====================================================================
-    private void hookAvatarClipping(XC_LoadPackage.LoadPackageParam lpp) {
-        // 微信用圆角遮罩 drawable；这里拦 ImageView 的 setImageDrawable，
-        // 若源是圆角/圆型则按设计稿换 12dp RoundedRect
-        XposedBridge.hookAllMethods(ImageView.class, "setImageDrawable", new XC_MethodHook() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                ImageView iv = (ImageView) param.thisObject;
+    private void hookAvatarClipping() {
+        for (Method m : methodsNamed(ImageView.class, "setImageDrawable")) {
+            hookBeforeArgsWithThis(m, (self, args) -> {
+                if (!(self instanceof ImageView) || args.length < 1) return null;
+                ImageView iv = (ImageView) self;
                 String rn = idOrName(iv.getContext(), iv.getId());
-                if (rn == null) return;
-                if (!rn.contains("avatar") && !rn.contains("icon") && !rn.contains("portrait")) return;
-                Drawable d = (Drawable) param.args[0];
-                if (d == null) return;
-                // WeChatBitDrawable / RoundedBitmapDrawable 特征：类名带 Round/Circle
+                if (rn == null) return null;
+                if (!rn.contains("avatar") && !rn.contains("icon") && !rn.contains("portrait")) return null;
+                Drawable d = (Drawable) args[0];
+                if (d == null) return null;
                 String dn = d.getClass().getName();
-                if (!(dn.contains("Round") || dn.contains("Circle"))) return;
-                param.args[0] = roundedClone(iv, d);
-            }
-        });
+                if (!(dn.contains("Round") || dn.contains("Circle"))) return null;
+                return new Object[]{ roundedClone(iv, d) };
+            });
+        }
     }
 
-    /**
-     * framework 自带方案：自绘 View 包 BitmapShader 圆角矩形。
-     * 不依赖 androidx RoundedBitmapDrawable（那是 androidx.core 的类），
-     * GradientDrawable 无 setShader → 用 Paint + BitmapShader 自绘。
-     */
     private Drawable roundedClone(ImageView iv, Drawable src) {
         try {
             Method m = src.getClass().getMethod("getBitmap");
@@ -359,8 +435,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 bmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
             final float rpx = dp(iv, R_AVATAR_DP);
             final android.graphics.Matrix sm = new android.graphics.Matrix();
-            // bitmap → 目标尺寸缩放（保持 CLAMP 填满）
-            android.graphics.drawable.Drawable d = new android.graphics.drawable.Drawable() {
+            return new android.graphics.drawable.Drawable() {
                 final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
                 @Override public void draw(android.graphics.Canvas c) {
                     android.graphics.Rect b = getBounds();
@@ -374,28 +449,23 @@ public final class MainHook implements IXposedHookLoadPackage {
                 @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
                 @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
             };
-            return d;
         } catch (Throwable t) {
             return src;
         }
     }
 
     // =====================================================================
-    // 5. 输入区 / 搜索框：F2F3F5 圆角 9dp
+    // 5. 输入区 / 搜索框
     // =====================================================================
-    private void hookLayoutInflater(XC_LoadPackage.LoadPackageParam lpp) {
-        XposedBridge.hookAllMethods(Activity.class, "onWindowFocusChanged", new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                Activity act = (Activity) param.thisObject;
-                if (act == null || !hasFocus(param)) return;
+    private void hookLayoutInflater() {
+        for (Method m : methodsNamed(Activity.class, "onWindowFocusChanged")) {
+            hookAfter(m, (self, args) -> {
+                if (!(self instanceof Activity)) return;
+                Activity act = (Activity) self;
+                if (args.length < 1 || !Boolean.TRUE.equals(args[0])) return;
                 main().post(() -> safe("input", () -> restyleInputs(act)));
-            }
-        });
-    }
-
-    private boolean hasFocus(XC_MethodHook.MethodHookParam p) {
-        Object a0 = p.args != null && p.args.length > 0 ? p.args[0] : null;
-        return Boolean.TRUE.equals(a0);
+            });
+        }
     }
 
     private void restyleInputs(Activity act) {
@@ -416,7 +486,6 @@ public final class MainHook implements IXposedHookLoadPackage {
                 } else if (v instanceof Button) {
                     String rn = idOrName(act, v.getId());
                     if (rn != null && (rn.contains("send") || rn.contains("commit"))) {
-                        // 渐变绿按钮：35E08A→07C160→059B4C，135deg
                         GradientDrawable g = new GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
                             new int[]{C_GREEN_HI, C_GREEN, C_GREEN_LO});
@@ -428,7 +497,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " restyleInputs: " + t);
+            log("restyleInputs: " + t);
         }
     }
 
@@ -449,7 +518,6 @@ public final class MainHook implements IXposedHookLoadPackage {
             TypedValue.COMPLEX_UNIT_DIP, val, v.getResources().getDisplayMetrics()));
     }
 
-    /** id → 资源名，跨微信任意 Resources；找不到返回 null */
     static String idOrName(Context ctx, int id) {
         if (id <= 0 || ctx == null) return null;
         try {
@@ -461,7 +529,7 @@ public final class MainHook implements IXposedHookLoadPackage {
 
     static void safe(String what, Runnable r) {
         try { r.run(); } catch (Throwable t) {
-            XposedBridge.log(TAG + " " + what + ": " + t);
+            log(TAG + " " + what + ": " + t);
         }
     }
 }

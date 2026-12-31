@@ -2,9 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.welumen.hook">
     <application android:label="WeLumen Hook" android:icon="@android:drawable/ic_menu_compass">
-        <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="WeChat UI beautifier: glassmorphism + soft springs per lumen design" />
-        <meta-data android:name="xposedminversion" android:value="82" />
-        <meta-data android:name="xposedscope" android:value="com.tencent.mm" />
+        <!-- API 102 模块：元数据在 META-INF/xposed/{java_init.list,module.prop,scope.list}，
+             不再使用 xposedmodule 等旧 meta-data -->
     </application>
 </manifest>
