@@ -3,7 +3,7 @@ name: Build WeLumen LSPosed Module
 on:
   push:
     branches: [ main, master ]
-    paths: [ 'welumen/**' ]
+    paths: [ '**' ]
   workflow_dispatch:
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - name: Build LSPosed module APK (raw dx build, no Gradle)
         run: |
           set -e
-          cd welumen/02-lsposed-hook
+          cd 02-lsposed-hook
           mkdir -p build/classes build/apk build/apk/assets build/libs
 
           # --- deps: android.jar (API 34) + Xposed API ---
@@ -71,7 +71,7 @@ jobs:
 
       - name: Sign APK (debug keystore)
         run: |
-          cd welumen/02-lsposed-hook
+          cd 02-lsposed-hook
           keytool -genkeypair -v -keystore build/debug.keystore -alias welumen \
                   -keyalg RSA -keysize 2048 -validity 10000 \
                   -storepass welumen123 -keypass welumen123 \
@@ -87,7 +87,7 @@ jobs:
 
       - name: Package KernelSU module
         run: |
-          cd welumen
+          cd .
           mkdir -p ksu-package
           cp -r 03-kernelsu-module/* ksu-package/
           cd ksu-package && zip -q -r ../WeLumen-ksu.zip . && cd ..
@@ -98,9 +98,9 @@ jobs:
         with:
           name: welumen-release
           path: |
-            welumen/02-lsposed-hook/build/WeLumen-signed.apk
-            welumen/WeLumen-ksu.zip
+            02-lsposed-hook/build/WeLumen-signed.apk
+            WeLumen-ksu.zip
           if-no-files-found: error
 
       - name: Attach to run summary
-        run: echo "### WeLumen 构建产物" >> $GITHUB_STEP_SUMMARY && ls -la welumen/02-lsposed-hook/build/*.apk welumen/WeLumen-ksu.zip >> $GITHUB_STEP_SUMMARY
+        run: echo "### WeLumen 构建产物" >> $GITHUB_STEP_SUMMARY && ls -la 02-lsposed-hook/build/*.apk WeLumen-ksu.zip >> $GITHUB_STEP_SUMMARY
