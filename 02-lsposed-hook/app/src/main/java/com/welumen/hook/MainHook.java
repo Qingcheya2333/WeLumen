@@ -41,7 +41,6 @@ import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -155,7 +154,7 @@ public final class MainHook implements IXposedHookLoadPackage {
             // 插到 index 0 = 最底层，微信内容画在其上 → 透出微光
             root.addView(glass, 0);
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-                Window.LayoutParams lp = w.getAttributes();
+                android.view.WindowManager.LayoutParams lp = w.getAttributes();
                 lp.flags |= android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
                 lp.blurBehindRadius = 60; // 设计稿 blur(8px)@1x → 等效 60 物理像素（已折算 dpr）
                 w.setAttributes(lp);
@@ -193,13 +192,6 @@ public final class MainHook implements IXposedHookLoadPackage {
     // 2. 气泡：ID 反查 + 背景 Drawable 替换（白/绿 13dp 圆角 + 微阴影）
     // =====================================================================
     private void hookBubbleRes(XC_LoadPackage.LoadPackageParam lpp) {
-        // 微信气泡用的资源名（跨版本基本稳定）：chat_from_bg / chat_to_bg 两条路径
-        XposedHelpers.findAndHookMethod("android.widget.TextView", lpp.classLoader,
-            "setBackgroundDrawable", Drawable.class, new XC_MethodHook() {
-                @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    // 全局 TextView hook 太宽，改为在 setTextColor 系列时旁路。此处不用。
-                }
-            });
         // 真正的替换点：Activity onResume 后统一扫描 ViewTree
         XposedBridge.hookAllMethods(Activity.class, "onResume", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam param) {

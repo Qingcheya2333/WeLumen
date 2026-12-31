@@ -211,7 +211,7 @@ public final class SideRailView extends View {
             txt.setColor(MainHook.C_TXT_1);
             txt.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             txt.setTextSize(sp(15.5f));
-            txt.setAlpha((float) (Math.min(1, wide * 1.6) * 255));
+            txt.setAlpha((int) (Math.min(1, wide * 1.6) * 255));
             cv.drawText("微信", logo.right + MainHook.dp(this, 9), logo.centerY() + sp(15.5f) * 0.35f, txt);
         }
 
@@ -263,7 +263,7 @@ public final class SideRailView extends View {
                 RectF bp = new RectF(bx - bw / 2, by - MainHook.dp(this, BADGE_R), bx + bw / 2, by + MainHook.dp(this, BADGE_R));
                 cv.drawRoundRect(bp, MainHook.dp(this, BADGE_R), MainHook.dp(this, BADGE_R), p);
                 // 白描边 2.5dp
-                stroke.setStrokeWidth(MainHook.dp(this, 2.5f > 2 ? 3 : 3));
+                stroke.setStrokeWidth(MainHook.dp(this, 3));
                 stroke.setColor(C_RAIL);
                 cv.drawRoundRect(bp, MainHook.dp(this, BADGE_R), MainHook.dp(this, BADGE_R), stroke);
                 if (wide > 0.05f || b <= 99) {
@@ -333,7 +333,7 @@ public final class SideRailView extends View {
         path.lineTo(cx - s * 0.4f, cy + s);
         Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
         pp.setStyle(Paint.Style.STROKE);
-        pp.setStrokeWidth(MainHook.dp(this, 2.5f > 2 ? 3 : 3));
+        pp.setStrokeWidth(MainHook.dp(this, 3));
         pp.setStrokeCap(Paint.Cap.ROUND);
         pp.setColor(t.getColor());
         cv.drawPath(path, pp);
