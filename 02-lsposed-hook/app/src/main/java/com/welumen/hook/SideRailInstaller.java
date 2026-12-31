@@ -155,27 +155,25 @@ public final class SideRailInstaller {
         return bestA > 0f ? best : -1;
     }
 
-    /** 探测角标：子树里找资源名含 badge/dot/tip 的可见 TextView，取其数字 */
+    /** 探测角标：8.0.81 资源名混淆 → 按尺寸判定：Tab 子树里可见的小尺寸 TextView */
     static int detectBadge(View tab) {
         if (!(tab instanceof ViewGroup)) return -1;
         final int[] cnt = {-1};
         MainHook.walk((ViewGroup) tab, v -> {
             if (cnt[0] >= 0) return;
             if (!(v instanceof TextView)) return;
-            String rn = MainHook.idOrName(v.getContext(), v.getId());
-            if (rn == null) return;
-            if (rn.contains("badge") || rn.contains("tip") || rn.contains("dot")) {
-                TextView tv = (TextView) v;
-                if (tv.getVisibility() == View.VISIBLE) {
-                    CharSequence cs = tv.getText();
-                    if (cs != null && cs.length() > 0) {
-                        try { cnt[0] = Integer.parseInt(cs.toString().trim()); } catch (NumberFormatException ignored) {
-                            cnt[0] = 1; // 红点无数字
-                        }
-                    } else if (tv.getVisibility() == View.VISIBLE) {
-                        cnt[0] = 1;
-                    }
-                }
+            TextView tv = (TextView) v;
+            if (tv.getVisibility() != View.VISIBLE) return;
+            int w = tv.getWidth(), h = tv.getHeight();
+            if (w <= 0 || h <= 0) return;
+            int max = MainHook.dp(tv, 26);
+            if (w > max || h > max) return;
+            CharSequence cs = tv.getText();
+            if (cs != null && cs.length() > 0) {
+                try { cnt[0] = Integer.parseInt(cs.toString().trim()); }
+                catch (NumberFormatException ignored) { cnt[0] = 1; }
+            } else {
+                cnt[0] = 1; // 红点无数字
             }
         });
         return cnt[0];

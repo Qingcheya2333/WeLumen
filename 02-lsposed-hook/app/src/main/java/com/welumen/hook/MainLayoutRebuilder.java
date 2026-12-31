@@ -103,35 +103,21 @@ public final class MainLayoutRebuilder {
     private static void restyleTopBar(ViewGroup root) {
         try {
             if (root.getChildCount() == 0) return;
+            // 8.0.81 资源名混淆 → 顶栏=竖直根布局第一个子 View（LinearLayout/FrameLayout 系）
             View top = root.getChildAt(0);
-            String rn = MainHook.idOrName(root.getContext(), top.getId());
-            boolean isTop = (rn != null && (rn.contains("title") || rn.contains("toolbar")
-                         || rn.contains("actionbar") || rn.contains("head")))
-                         || top instanceof android.widget.LinearLayout;
-            if (!isTop) return;
+            if (!(top instanceof ViewGroup)) return;
 
             top.setBackground(null); // 透明，透出 panel 白底
-            if (!(top instanceof ViewGroup)) return;
             ViewGroup bar = (ViewGroup) top;
 
-            // 标题字重构：大字 21sp 800 weight 左对齐（设计稿 .p-head h2）
+            // 找最大字号的 TextView 当标题
             TextView big = null;
+            float best = 0;
             for (int i = 0; i < bar.getChildCount(); i++) {
                 View c = bar.getChildAt(i);
-                if (c instanceof TextView && MainHook.idOrName(bar.getContext(), c.getId()) != null) {
-                    String crn = MainHook.idOrName(bar.getContext(), c.getId());
-                    if (crn.contains("title")) { big = (TextView) c; break; }
-                }
-            }
-            if (big == null) {
-                // 找最大字号的 TextView 当标题
-                float best = 0;
-                for (int i = 0; i < bar.getChildCount(); i++) {
-                    View c = bar.getChildAt(i);
-                    if (c instanceof TextView) {
-                        float sz = ((TextView) c).getTextSize();
-                        if (sz > best) { best = sz; big = (TextView) c; }
-                    }
+                if (c instanceof TextView) {
+                    float sz = ((TextView) c).getTextSize();
+                    if (sz > best) { best = sz; big = (TextView) c; }
                 }
             }
             if (big != null) {

@@ -115,7 +115,7 @@ public final class EffectsHook {
         }
     }
 
-    /** 主界面底部 Tab 容器定位：id 资源名含 tab/bottom 且子元素 ≥3 的 LinearLayout */
+    /** 定位微信底部 Tab 容器：8.0.81 里真实类名 LauncherUIBottomTabView / MainTabUI */
     public static void tryTabRise(Activity act) {
         try {
             ViewGroup root = (ViewGroup) act.getWindow().getDecorView();
@@ -123,15 +123,29 @@ public final class EffectsHook {
             MainHook.walk(root, v -> {
                 if (hit[0] != null) return;
                 if (!(v instanceof ViewGroup)) return;
-                ViewGroup vg = (ViewGroup) v;
-                if (vg.getChildCount() < 3 || vg.getChildCount() > 6) return;
-                String rn = MainHook.idOrName(act, vg.getId());
-                if (rn != null && (rn.contains("tab") || rn.contains("bottom"))
-                        && v instanceof android.widget.LinearLayout) {
-                    hit[0] = vg;
+                String cn = v.getClass().getName();
+                if (cn.contains("LauncherUIBottomTabView") || cn.contains("MainTabUI")) {
+                    hit[0] = (ViewGroup) v;
                 }
             });
-            if (hit[0] != null) SideRailInstaller.install(act, hit[0]);
+            if (hit[0] == null) {
+                // 兜底：子元素 3~6 个的底部 LinearLayout
+                MainHook.walk(root, v -> {
+                    if (hit[0] != null) return;
+                    if (!(v instanceof ViewGroup)) return;
+                    ViewGroup vg = (ViewGroup) v;
+                    if (vg.getChildCount() >= 3 && vg.getChildCount() <= 6
+                            && v instanceof android.widget.LinearLayout) {
+                        hit[0] = vg;
+                    }
+                });
+            }
+            if (hit[0] != null) {
+                MainHook.log("tab container found: " + hit[0].getClass().getName());
+                SideRailInstaller.install(act, hit[0]);
+            } else {
+                MainHook.log("tab container NOT found");
+            }
         } catch (Throwable t) {
             MainHook.log("tryTabRise: " + t);
         }

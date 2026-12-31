@@ -228,7 +228,7 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
                     tintWindow(act, cls);
                     if (isChatActivity(cls)) {
                         restyleBubbles(act);
-                    } else {
+                    } else if (isLauncherActivity(cls)) {
                         try { EffectsHook.tryTabRise(act); } catch (Throwable t) { log("fx-tabrise: " + t); }
                     }
                 }));
@@ -252,9 +252,13 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
     }
 
     private boolean isChatActivity(String cls) {
-        return cls.contains("ChattingUI")
-            || cls.contains("Chatting")
-            || (cls.contains("boot") && cls.contains("Chat"));
+        return cls.contains("ChattingUI") || cls.contains("ChattingUIFragment")
+            || cls.contains("Chatting");
+    }
+
+    /** 微信主界面（LauncherUI 系）—— 侧栏/重构的挂载点 */
+    private boolean isLauncherActivity(String cls) {
+        return cls.contains("LauncherUI");
     }
 
     private void attachGlassOverlay(Activity act, Window w, View decor) {
@@ -325,22 +329,46 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
             walk(root, v -> {
                 if (!(v instanceof TextView)) return;
                 TextView tv = (TextView) v;
-                String rn = idOrName(act, tv.getId());
-                if (rn == null) return;
-                if (rn.contains("chat") || rn.contains("bubble") || rn.contains("msg")) {
-                    restyleBubble(tv, rn);
-                    EffectsHook.msgSpring(tv, idx[0]++);
-                } else {
-                    EffectsHook.dayPill(act, tv, rn);
-                }
+                // 8.0.81 资源名混淆 → 按祖先类名识别消息行（ChattingItem*）
+                if (findAncestorByClass(tv, "ChattingItem") == null) return;
+                if (!isBubbleLike(tv)) return;
+                restyleBubble(tv);
+                EffectsHook.msgSpring(tv, idx[0]++);
             });
+            log("restyleBubbles matched=" + idx[0]);
         } catch (Throwable t) {
             log("restyleBubbles: " + t);
         }
     }
 
-    private void restyleBubble(TextView tv, String rn) {
-        boolean mine = rn.contains("to") || rn.contains("right");
+    /** 沿父链找类名含 needle 的 ViewGroup（不依赖混淆资源名） */
+    static ViewGroup findAncestorByClass(View v, String needle) {
+        android.view.ViewParent p = v.getParent();
+        int guard = 0;
+        while (p != null && guard++ < 64) {
+            if (p instanceof ViewGroup && p.getClass().getName().contains(needle))
+                return (ViewGroup) p;
+            p = p.getParent();
+        }
+        return null;
+    }
+
+    private boolean isBubbleLike(TextView tv) {
+        CharSequence cs = tv.getText();
+        if (cs == null || cs.length() == 0) return false;
+        android.view.ViewParent p = tv.getParent();
+        if (!(p instanceof View)) return false;
+        View pv = (View) p;
+        if (pv.getBackground() == null) return false;
+        return pv.getWidth() > 0 && pv.getWidth() < dp(tv, 300);
+    }
+
+    /** 无资源名版气泡绘制：按屏幕左右位置判断自己/对方 */
+    private void restyleBubble(TextView tv) {
+        int[] loc = new int[2];
+        tv.getLocationOnScreen(loc);
+        int screenW = tv.getResources().getDisplayMetrics().widthPixels;
+        boolean mine = loc[0] > screenW / 2;
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(mine ? C_BUBBLE_ME : C_WHITE);
         gd.setCornerRadius(dp(tv, R_BUBBLE_DP));
@@ -365,40 +393,27 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
     // 3. 角标 + Tab 文字色
     // =====================================================================
     private void hookTabBadge() {
-        for (Class<?> c : new Class<?>[]{View.class, TextView.class, ImageView.class}) {
-            for (String name : new String[]{"setBackground", "setBackgroundDrawable"}) {
-                for (Method m : methodsNamed(c, name)) {
-                    hookBeforeArgsWithThis(m, (self, args) -> {
-                        if (!(self instanceof View) || args.length < 1) return null;
-                        View v = (View) self;
-                        String rn = idOrName(v.getContext(), v.getId());
-                        if (rn != null && (rn.contains("badge") || rn.contains("dot")
-                                || rn.contains("tip") || rn.contains("tipcnt"))) {
-                            GradientDrawable g = new GradientDrawable();
-                            g.setColor(C_RED);
-                            g.setCornerRadius(dp(v, 9));
-                            return new Object[]{ g };
-                        }
-                        return null;
-                    });
-                }
-            }
-        }
-        for (Method m : methodsNamed(TextView.class, "setTextColor")) {
+        // 资源名混淆 → 结构判定：小尺寸非 ImageView 的 View 视作红点/角标
+        for (Method m : methodsNamed(View.class, "setBackground")) {
             hookBeforeArgsWithThis(m, (self, args) -> {
-                if (!(self instanceof TextView) || args.length < 1) return null;
-                TextView tv = (TextView) self;
-                String rn = idOrName(tv.getContext(), tv.getId());
-                if (rn == null) return null;
-                if (rn.contains("main_tab") || rn.contains("tab_text")) {
-                    if (args[0] instanceof Integer) {
-                        int orig = (Integer) args[0];
-                        if (!isGreenish(orig)) return new Object[]{ C_TXT_3 };
-                    }
-                }
-                return null;
+                if (!(self instanceof View) || args.length < 1) return null;
+                View v = (View) self;
+                if (!looksLikeBadge(v)) return null;
+                GradientDrawable g = new GradientDrawable();
+                g.setColor(C_RED);
+                g.setCornerRadius(dp(v, 9));
+                return new Object[]{ g };
             });
         }
+    }
+
+    private boolean looksLikeBadge(View v) {
+        int w = v.getWidth(), h = v.getHeight();
+        if (w <= 0 || h <= 0) return false;
+        int max = dp(v, 22);
+        if (w > max || h > max) return false;
+        if (v instanceof ImageView) return false;
+        return true;
     }
 
     static boolean isGreenish(int c) {
@@ -414,9 +429,19 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
             hookBeforeArgsWithThis(m, (self, args) -> {
                 if (!(self instanceof ImageView) || args.length < 1) return null;
                 ImageView iv = (ImageView) self;
-                String rn = idOrName(iv.getContext(), iv.getId());
-                if (rn == null) return null;
-                if (!rn.contains("avatar") && !rn.contains("icon") && !rn.contains("portrait")) return null;
+                // 资源名混淆 → 用尺寸判定：头像 36~64dp 正方形，或父类名带 Avatar
+                boolean avatarSize = iv.getLayoutParams() != null
+                    && iv.getLayoutParams().width >= dp(iv, 36)
+                    && iv.getLayoutParams().width <= dp(iv, 64)
+                    && iv.getLayoutParams().height == iv.getLayoutParams().width;
+                boolean parentHint = false;
+                android.view.ViewParent p = iv.getParent();
+                int g = 0;
+                while (p != null && g++ < 4) {
+                    if (p.getClass().getName().contains("Avatar")) { parentHint = true; break; }
+                    p = p.getParent();
+                }
+                if (!avatarSize && !parentHint) return null;
                 Drawable d = (Drawable) args[0];
                 if (d == null) return null;
                 String dn = d.getClass().getName();
@@ -473,26 +498,24 @@ public final class MainHook extends XposedModule implements XposedModuleInterfac
             ViewGroup root = (ViewGroup) act.getWindow().getDecorView();
             walk(root, v -> {
                 if (v instanceof EditText) {
-                    String rn = idOrName(act, v.getId());
-                    if (rn != null && (rn.contains("input") || rn.contains("edit")
-                                       || rn.contains("search") || rn.contains("chat"))) {
-                        GradientDrawable g = new GradientDrawable();
-                        g.setColor(C_LAYER);
-                        g.setCornerRadius(dp(v, 9));
-                        ((EditText) v).setBackground(g);
-                        ((EditText) v).setHintTextColor(C_TXT_3);
-                        ((EditText) v).setTextColor(C_TXT_1);
-                    }
+                    GradientDrawable g = new GradientDrawable();
+                    g.setColor(C_LAYER);
+                    g.setCornerRadius(dp(v, 9));
+                    ((EditText) v).setBackground(g);
+                    ((EditText) v).setHintTextColor(C_TXT_3);
+                    ((EditText) v).setTextColor(C_TXT_1);
                 } else if (v instanceof Button) {
-                    String rn = idOrName(act, v.getId());
-                    if (rn != null && (rn.contains("send") || rn.contains("commit"))) {
+                    Button b = (Button) v;
+                    CharSequence t = b.getText();
+                    String txt = t != null ? t.toString() : "";
+                    if (txt.contains("发送") || txt.toLowerCase().contains("send")) {
                         GradientDrawable g = new GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
                             new int[]{C_GREEN_HI, C_GREEN, C_GREEN_LO});
                         g.setCornerRadius(dp(v, 9));
-                        ((Button) v).setBackground(g);
-                        ((Button) v).setTextColor(C_WHITE);
-                        ((Button) v).setTypeface(Typeface.DEFAULT_BOLD);
+                        b.setBackground(g);
+                        b.setTextColor(C_WHITE);
+                        b.setTypeface(Typeface.DEFAULT_BOLD);
                     }
                 }
             });
