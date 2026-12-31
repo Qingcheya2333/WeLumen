@@ -24,9 +24,10 @@ jobs:
           mkdir -p build/stubs build/classes build/apk build/out
 
           # ---------- 1. android.jar (API 34, official Google platform package) ----------
-          curl -sSL -o build/plat.zip https://dl.google.com/android/repository/platforms/android-34_r02.zip
+          curl -sSL -o build/plat.zip https://dl.google.com/android/repository/platform-34-ext7_r03.zip
           unzip -q -o build/plat.zip -d build/plat
-          cp build/plat/android-34/android.jar build/android.jar
+          cp build/plat/android-34-ext7/android.jar build/android.jar || \
+            cp $(find build/plat -name android.jar -path '*34*' | head -1) build/android.jar
           test -s build/android.jar && unzip -l build/android.jar | grep -q "graphics/GradientDrawable" && echo "android.jar OK"
 
           # ---------- 2. Xposed API stubs (compileOnly; LSPosed 2.x injects real impl at runtime) ----------
