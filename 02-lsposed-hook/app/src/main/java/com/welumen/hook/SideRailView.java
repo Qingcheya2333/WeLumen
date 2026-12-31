@@ -18,7 +18,7 @@ import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
-import android.view.animation.ValueAnimator;
+import android.animation.ValueAnimator;
 
 /**
  * WeLumen 侧栏 —— design-ref.html .rail 的结构级还原（全自绘 View，零子 View）：
@@ -176,15 +176,11 @@ public final class SideRailView extends View {
         stroke.setColor(C_RAIL_EDGE);
         cv.drawRoundRect(body, r, r, stroke);
 
-        // 裁剪到圆角内画内容（API 30+ 用 clipRoundRect，低版本用 clipPath）
+        // 裁剪到圆角内画内容（统一走 clipPath，全版本可用）
         int save = cv.save();
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            cv.clipRoundRect(body, r, r);
-        } else {
-            android.graphics.Path pp = new android.graphics.Path();
-            pp.addRoundRect(body, r, r, android.graphics.Path.Direction.CW);
-            cv.clipPath(pp);
-        }
+        android.graphics.Path pp = new android.graphics.Path();
+        pp.addRoundRect(body, r, r, android.graphics.Path.Direction.CW);
+        cv.clipPath(pp);
         drawContent(cv, w, h);
         cv.restoreToCount(save);
     }

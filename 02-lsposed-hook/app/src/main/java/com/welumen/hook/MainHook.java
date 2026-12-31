@@ -333,18 +333,36 @@ public final class MainHook implements IXposedHookLoadPackage {
         });
     }
 
+    /**
+     * framework 自带方案：自绘 View 包 BitmapShader 圆角矩形。
+     * 不依赖 androidx RoundedBitmapDrawable（那是 androidx.core 的类），
+     * GradientDrawable 无 setShader → 用 Paint + BitmapShader 自绘。
+     */
     private Drawable roundedClone(ImageView iv, Drawable src) {
         try {
-            // 通过反射读 bitmap 再包 RoundedBitmapDrawable（API 27+ 自带）
             Method m = src.getClass().getMethod("getBitmap");
             android.graphics.Bitmap bmp = (android.graphics.Bitmap) m.invoke(src);
             if (bmp == null) return src;
-            android.graphics.drawable.RoundedBitmapDrawable rb =
-                android.graphics.drawable.RoundedBitmapDrawableFactory.create(
-                    iv.getResources(), bmp);
-            rb.setCornerRadius(dp(iv, R_AVATAR_DP));
-            rb.setAntiAlias(true);
-            return rb;
+            final android.graphics.BitmapShader shader = new android.graphics.BitmapShader(
+                bmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+            final float rpx = dp(iv, R_AVATAR_DP);
+            final android.graphics.Matrix sm = new android.graphics.Matrix();
+            // bitmap → 目标尺寸缩放（保持 CLAMP 填满）
+            android.graphics.drawable.Drawable d = new android.graphics.drawable.Drawable() {
+                final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                @Override public void draw(android.graphics.Canvas c) {
+                    android.graphics.Rect b = getBounds();
+                    paint.setShader(shader);
+                    sm.reset();
+                    sm.setScale(b.width() / (float) bmp.getWidth(), b.height() / (float) bmp.getHeight());
+                    shader.setLocalMatrix(sm);
+                    c.drawRoundRect(new android.graphics.RectF(b), rpx, rpx, paint);
+                }
+                @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+                @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
+                @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+            };
+            return d;
         } catch (Throwable t) {
             return src;
         }

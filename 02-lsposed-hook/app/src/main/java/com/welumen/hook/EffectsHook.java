@@ -149,7 +149,7 @@ public final class EffectsHook {
                 if (rn.contains(k) && !rn.contains("timeline")) { hit = true; break; }
             }
             if (!hit) return;
-            android.graphics.GradientDrawable g = new android.graphics.GradientDrawable();
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
             g.setColor(0x0F000000);                     // rgba(0,0,0,.06)
             g.setCornerRadius(MainHook.dp(tv, 7));
             tv.setBackground(g);
