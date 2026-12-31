@@ -78,7 +78,14 @@ public final class MainHook implements IXposedHookLoadPackage {
     static final int R_AVATAR_DP = 12;
     static final int S_AVATAR_DP = 42;
 
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /**
+     * fork 阶段主线程 Looper 尚未就绪（LSPosed 在 Zygote forkAndSpecialize 里回调
+     * handleLoadPackage，此时 Looper.getMainLooper() == null，静态 new Handler(null)
+     * 会 NPE 导致整个模块类初始化失败）。改为用时再取。
+     */
+    private static Handler main() {
+        return new Handler(Looper.getMainLooper());
+    }
     /** 已处理的 activity → 防重复注入 */
     private static final ConcurrentHashMap<String, Boolean> injected = new ConcurrentHashMap<>();
 
@@ -105,7 +112,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 if (injected.putIfAbsent(cls, Boolean.TRUE) != null) return;
                 // 微信所有 UI Activity 继承自 MMActivity/MMFragmentActivity，
                 // 这里不依赖具体名字：凡是能拿到 Window 的 Activity 都过一遍。
-                MAIN.postDelayed(() -> safe("tint-window:" + cls, () -> {
+                main().postDelayed(() -> safe("tint-window:" + cls, () -> {
                 tintWindow(act, cls);
                 // 主界面（非聊天页）做 Tab itemRise 逐条浮起（仅首帧，弱引用去重）
                 if (!isChatActivity(cls)) {
@@ -202,7 +209,7 @@ public final class MainHook implements IXposedHookLoadPackage {
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 Activity act = (Activity) param.thisObject;
                 if (act == null || !isChatActivity(act.getClass().getName())) return;
-                MAIN.post(() -> safe("bubbles", () -> restyleBubbles(act)));
+                main().post(() -> safe("bubbles", () -> restyleBubbles(act)));
             }
         });
         // 动效：聊天页 onResume 时做滑入 + 气泡 msgSpring（气泡序号按列表顺序 stagger）
@@ -212,7 +219,7 @@ public final class MainHook implements IXposedHookLoadPackage {
                 Activity act = (Activity) param.thisObject;
                 if (act == null || !Boolean.TRUE.equals(a0)) return;
                 if (!isChatActivity(act.getClass().getName())) return;
-                MAIN.post(() -> safe("fx-slide", () -> {
+                main().post(() -> safe("fx-slide", () -> {
                     try { EffectsHook.chatSlideIn(act, act.getWindow().getDecorView()); } catch (Throwable t) { XposedBridge.log(TAG + " fx-slide: " + t); }
                 }));
             }
@@ -381,7 +388,7 @@ public final class MainHook implements IXposedHookLoadPackage {
             @Override protected void afterHookedMethod(MethodHookParam param) {
                 Activity act = (Activity) param.thisObject;
                 if (act == null || !hasFocus(param)) return;
-                MAIN.post(() -> safe("input", () -> restyleInputs(act)));
+                main().post(() -> safe("input", () -> restyleInputs(act)));
             }
         });
     }
