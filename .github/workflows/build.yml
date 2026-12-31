@@ -2,8 +2,7 @@ name: Build WeLumen LSPosed Module
 
 on:
   push:
-    branches: [ main, master ]
-    paths: [ '**' ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -18,79 +17,146 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Build LSPosed module APK (raw dx build, no Gradle)
+      - name: Build LSPosed module APK
         run: |
-          set -e
+          set -euxo pipefail
           cd 02-lsposed-hook
-          mkdir -p build/classes build/apk build/apk/assets build/libs
+          mkdir -p build/stubs build/classes build/apk build/out
 
-          # --- deps: android.jar (API 34) + Xposed API ---
-          curl -sSL -o build/android.jar https://raw.githubusercontent.com/Sable/android-platforms/master/android-34/android.jar
-          curl -sSL -o build/xposed-api.jar https://jcenter.bintray.com/de/robv/android/xposed/api/82/api-82.jar \
-            || curl -sSL -o build/xposed-api.jar https://repo1.maven.org/maven2/de/robv/android/xposed/api/82/api-82.jar \
-            || curl -sSL -o build/xposed-api.jar "https://api.modrinth.com/v2/project/voxel/1.0.0" # fallback no-op
-          ls -la build/*.jar
+          # ---------- 1. android.jar (API 34) ----------
+          curl -sSL -o build/android.jar \
+            https://raw.githubusercontent.com/Sable/android-platforms/master/android-34/android.jar
+          test -s build/android.jar
 
-          # --- compile java ---
-          javac -source 11 -target 11 -classpath "build/android.jar:build/xposed-api.jar" \
-                -d build/classes \
-                $(find app/src/main/java -name '*.java')
+          # ---------- 2. Xposed API stubs (compileOnly; LSPosed 2.x injects real impl at runtime) ----------
+          mkdir -p build/stubs/de/robv/android/xposed/callbacks
+          cat > build/stubs/de/robv/android/xposed/XC_MethodHook.java <<'EOF'
+          package de.robv.android.xposed;
+          import java.lang.reflect.Member;
+          public abstract class XC_MethodHook {
+              public XC_MethodHook() {}
+              public XC_MethodHook(int priority) {}
+              protected abstract void beforeHookedMethod(MethodHookParam param) throws Throwable;
+              protected abstract void afterHookedMethod(MethodHookParam param) throws Throwable;
+              public static class MethodHookParam {
+                  public Member method;
+                  public Object thisObject;
+                  public Object[] args;
+                  private Object result = null;
+                  private Throwable throwable = null;
+                  public boolean returnEarly = false;
+                  public Object getResult() { return result; }
+                  public void setResult(Object result) { this.result = result; this.returnEarly = true; }
+                  public Throwable getThrowable() { return throwable; }
+                  public void setThrowable(Throwable t) { this.throwable = t; this.returnEarly = true; }
+                  public Object getResultOrThrowable() throws Throwable {
+                      if (throwable != null) throw throwable;
+                      return result;
+                  }
+              }
+              public static class Unhook { public Member getHookedMethod() { return null; } public void unhook() {} }
+          }
+          EOF
+          cat > build/stubs/de/robv/android/xposed/XC_MethodReplacement.java <<'EOF'
+          package de.robv.android.xposed;
+          public abstract class XC_MethodReplacement extends XC_MethodHook {
+              protected abstract Object replaceHookedMethod(MethodHookParam param) throws Throwable;
+              @Override protected final void beforeHookedMethod(MethodHookParam param) throws Throwable {}
+              @Override protected final void afterHookedMethod(MethodHookParam param) throws Throwable {}
+          }
+          EOF
+          cat > build/stubs/de/robv/android/xposed/callbacks/XC_LoadPackage.java <<'EOF'
+          package de.robv.android.xposed.callbacks;
+          public class XC_LoadPackage {
+              public static class LoadPackageParam {
+                  public String packageName;
+                  public String processName;
+                  public ClassLoader classLoader;
+                  public boolean isFirstApplication;
+              }
+          }
+          EOF
+          cat > build/stubs/de/robv/android/xposed/IXposedHookLoadPackage.java <<'EOF'
+          package de.robv.android.xposed;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+          public interface IXposedHookLoadPackage {
+              void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable;
+          }
+          EOF
+          cat > build/stubs/de/robv/android/xposed/XposedBridge.java <<'EOF'
+          package de.robv.android.xposed;
+          import java.lang.reflect.Constructor;
+          import java.lang.reflect.Member;
+          import java.lang.reflect.Method;
+          public final class XposedBridge {
+              public static void log(String text) {}
+              public static void log(Throwable t) {}
+              public static XC_MethodHook.Unhook hookMethod(Member method, XC_MethodHook callback) { return null; }
+              public static XC_MethodHook.Unhook hookAllMethods(Class<?> clazz, String methodName, XC_MethodHook callback) { return null; }
+              public static XC_MethodHook.Unhook hookAllConstructors(Class<?> clazz, XC_MethodHook callback) { return null; }
+          }
+          EOF
+          cat > build/stubs/de/robv/android/xposed/XposedHelpers.java <<'EOF'
+          package de.robv.android.xposed;
+          import java.lang.reflect.ClassLoader;
+          public final class XposedHelpers {
+              public static Object findAndHookMethod(String className, ClassLoader classLoader, String methodName, Object... parameterTypesAndCallback) { return null; }
+              public static Object findAndHookMethod(Class<?> clazz, String methodName, Object... parameterTypesAndCallback) { return null; }
+              public static XC_MethodHook.Unhook hookAllMethods(Class<?> clazz, String methodName, XC_MethodHook callback) { return null; }
+          }
+          EOF
 
-          # --- dex (d8 from android tools) ---
+          # ---------- 3. compile app classes only ----------
+          javac -source 11 -target 11 -nowarn \
+            -classpath "build/android.jar:build/stubs" \
+            -d build/classes \
+            $(find app/src/main/java -name '*.java')
+
+          # ---------- 4. dex (r8/d8) ----------
           curl -sSL -o build/r8.jar https://storage.googleapis.com/r8-releases/raw/main/r8.jar
           java -cp build/r8.jar com.android.tools.r8.D8 \
-                --release --lib build/android.jar \
-                --output build/apk \
-                $(find build/classes -name '*.class')
+            --release --lib build/android.jar \
+            --output build/out \
+            $(find build/classes/com -name '*.class')
+          test -s build/out/classes.dex
 
-          # --- package apk ---
-          cp app/src/main/assets/xposed_init build/apk/assets/xposed_init
-          cd build/apk
-          zip -q -r ../WeLumen-unsigned.apk .
-          cd ../..
+          # ---------- 5. link APK (manifest + assets) with aapt2 ----------
+          curl -sSL -o build/bt.zip https://dl.google.com/android/repository/build-tools_r34-linux.zip
+          unzip -q -o build/bt.zip -d build/bt
+          AAPT2=$(find build/bt -name aapt2 | head -1)
+          "$AAPT2" compile --dir app/src/main/res -o build/res.zip 2>/dev/null || true
+          "$AAPT2" link -I build/android.jar \
+            --manifest app/src/main/AndroidManifest.xml \
+            -A app/src/main/assets \
+            -o build/base.apk \
+            $([ -f build/res.zip ] && echo build/res.zip)
 
-          # --- aapt2 for manifest+resources ---
-          curl -sSL -o build/aapt2.zip https://dl.google.com/android/repository/build-tools_r34-linux.zip
-          unzip -q -o build/aapt2.zip -d build/aapt2
-          AAPT2=$(find build/aapt2 -name aapt2 -type f | head -1)
-          $AAPT2 compile --dir app/src/main/res -o build/res.zip || mkdir -p app/src/main/res
-          $AAPT2 link -I build/android.jar \
-                      --manifest app/src/main/AndroidManifest.xml \
-                      -A app/src/main/assets \
-                      -o build/WeLumen.apk \
-                      $( [ -f build/res.zip ] && echo build/res.zip || echo "" ) || true
+          # ---------- 6. insert classes.dex ----------
+          cd build
+          cp base.apk WeLumen-unsigned.apk
+          zip -q -j WeLumen-unsigned.apk out/classes.dex
+          cd ..
 
-          # merge dex into linked apk
-          mkdir -p build/merge && cd build/merge
-          unzip -q -o ../WeLumen.apk || true
-          unzip -q -o ../apk/WeLumen-unsigned.apk classes.dex -d . || true
-          zip -q ../WeLumen-final.apk $(ls | grep -v '^META-INF$' | grep -v WeLumen-final || true)
-          cd ../..
-
-          ls -la build/*.apk
-
-      - name: Sign APK (debug keystore)
-        run: |
-          cd 02-lsposed-hook
-          keytool -genkeypair -v -keystore build/debug.keystore -alias welumen \
-                  -keyalg RSA -keysize 2048 -validity 10000 \
-                  -storepass welumen123 -keypass welumen123 \
-                  -dname "CN=WeLumen, OU=Hook, O=WeLumen, L=Local, S=Local, C=CN"
-          APKSIGNER=$(find build/aapt2 -name apksigner | head -1)
-          $APKSIGNER sign --ks build/debug.keystore --ks-pass pass:welumen123 \
-                          --key-pass pass:welumen123 --out build/WeLumen-signed.apk \
-                          build/WeLumen-final.apk || \
-          $APKSIGNER sign --ks build/debug.keystore --ks-pass pass:welumen123 \
-                          --key-pass pass:welumen123 --out build/WeLumen-signed.apk \
-                          build/WeLumen.apk
-          ls -la build/WeLumen-signed.apk
+          # ---------- 7. zipalign + sign ----------
+          BT=build/bt
+          BTDIR=$(ls -d $BT/*linux*/ | head -1) || BTDIR=$BT/
+          ZA=$(find $BTDIR -name zipalign | head -1)
+          AS=$(find $BTDIR -name apksigner | head -1)
+          keytool -genkeypair -keystore build/welumen.keystore -alias welumen \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass welumen123 -keypass welumen123 \
+            -dname "CN=WeLumen, OU=Hook, O=WeLumen, C=CN"
+          "$ZA" -f 4 build/WeLumen-unsigned.apk build/WeLumen-aligned.apk
+          "$AS" sign --ks build/welumen.keystore --ks-pass pass:welumen123 \
+            --key-pass pass:welumen123 --out build/WeLumen.apk build/WeLumen-aligned.apk
+          "$AS" verify build/WeLumen.apk && echo "APK OK"
 
       - name: Package KernelSU module
         run: |
-          cd .
-          mkdir -p ksu-package
-          cp -r 03-kernelsu-module/* ksu-package/
-          cd ksu-package && zip -q -r ../WeLumen-ksu.zip . && cd ..
+          set -e
+          mkdir -p ksu-pkg
+          cp -r 03-kernelsu-module/* ksu-pkg/
+          cd ksu-pkg && zip -q -r ../WeLumen-ksu.zip . && cd ..
           ls -la WeLumen-ksu.zip
 
       - name: Upload artifacts
@@ -98,9 +164,6 @@ jobs:
         with:
           name: welumen-release
           path: |
-            02-lsposed-hook/build/WeLumen-signed.apk
+            02-lsposed-hook/build/WeLumen.apk
             WeLumen-ksu.zip
           if-no-files-found: error
-
-      - name: Attach to run summary
-        run: echo "### WeLumen 构建产物" >> $GITHUB_STEP_SUMMARY && ls -la 02-lsposed-hook/build/*.apk WeLumen-ksu.zip >> $GITHUB_STEP_SUMMARY
