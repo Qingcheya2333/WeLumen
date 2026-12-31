@@ -115,7 +115,7 @@ jobs:
             $(find app/src/main/java -name '*.java')
 
           # ---------- 4. dex (r8/d8) ----------
-          curl -sSL -o build/r8.jar https://storage.googleapis.com/r8-releases/raw/main/r8.jar
+          curl -sSL -o build/r8.jar https://storage.googleapis.com/r8-releases/raw/8.3.37/r8.jar
           java -cp build/r8.jar com.android.tools.r8.D8 \
             --release --lib build/android.jar \
             --output build/out \
