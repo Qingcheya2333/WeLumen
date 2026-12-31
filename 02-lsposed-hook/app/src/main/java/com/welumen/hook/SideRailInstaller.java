@@ -29,9 +29,23 @@ public final class SideRailInstaller {
     private static final java.util.Map<Activity, SideRailView> installed =
         new java.util.concurrent.ConcurrentHashMap<>();
 
-    public static void install(final Activity act, ViewGroup tabBox) {
+    public static void install(final Activity act, ViewGroup tabBoxInit) {
         try {
+            ViewGroup tabBox = tabBoxInit;
             if (act == null || tabBox == null || installed.containsKey(act)) return;
+            // 微信 8.0.81：LauncherUIBottomTabView 只有一个子 View（真正装 4 个 Tab 的那一行），
+            // 参考 DXWeChat 的 getNativeTabSlot 逻辑，下钻一层拿真正的 Tab 行。
+            MainHook.log("install: tabBox=" + tabBox.getClass().getName()
+                + " children=" + tabBox.getChildCount());
+            final ViewGroup outerTabBox = tabBox;
+            if (tabBox.getChildCount() == 1) {
+                View only = tabBox.getChildAt(0);
+                if (only instanceof ViewGroup && ((ViewGroup) only).getChildCount() >= 2) {
+                    MainHook.log("install: descend into " + only.getClass().getName()
+                        + " children=" + ((ViewGroup) only).getChildCount());
+                    tabBox = (ViewGroup) only;
+                }
+            }
             int childCount = tabBox.getChildCount();
             MainHook.log("install: tabBox=" + tabBox.getClass().getName()
                 + " children=" + childCount + " tabBoxParent="
@@ -123,16 +137,17 @@ public final class SideRailInstaller {
             // 同步选中态：原 Tab 点击时如果 rail 没收到（比如微信内部 tab 切换代码路径），
             // 用 ViewTreeObserver 监听原 Tab 选中态字段变化太脆弱，退而求其次：
             // 微信原 Tab 切换最终会改每个 tab 的 alpha/selected drawable，这里每 800ms 轮询一次校正选中序号
+            final ViewGroup syncBox = tabBox;
             final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
             final Runnable sync = new Runnable() {
                 @Override public void run() {
                     try {
                         SideRailView r = installed.get(act);
                         if (r == null) return;
-                        int sel = detectSelected(tabBox);
+                        int sel = detectSelected(syncBox);
                         if (sel >= 0) r.setSelected(sel, false);
-                        for (int i = 0; i < tabBox.getChildCount(); i++) {
-                            r.setBadge(i, detectBadge(tabBox.getChildAt(i)));
+                        for (int i = 0; i < syncBox.getChildCount(); i++) {
+                            r.setBadge(i, detectBadge(syncBox.getChildAt(i)));
                         }
                     } catch (Throwable ignored) {}
                     h.postDelayed(this, 800);
@@ -141,10 +156,10 @@ public final class SideRailInstaller {
             h.postDelayed(sync, 800);
 
             // ---- 布局重构：彻底摘除底部 Tab + 重排（MainLayoutRebuilder）----
-            boolean rebuilt = MainLayoutRebuilder.tryRebuild(act, tabBox);
+            boolean rebuilt = MainLayoutRebuilder.tryRebuild(act, outerTabBox);
             if (!rebuilt) {
                 // 重构失败兜底：至少压成 0 高让内容占满
-                tabBox.setVisibility(View.GONE);
+                outerTabBox.setVisibility(View.GONE);
             }
 
             // ---- 内容区右移腾位 ----
