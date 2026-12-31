@@ -41,31 +41,32 @@ public final class SideRailInstaller {
             final Runnable[] clicks = new Runnable[n];
 
             for (int i = 0; i < n; i++) {
-                View tab = tabBox.getChildAt(i);
+                final int idx = i;
+                final View tab = tabBox.getChildAt(i);
                 // 捕获点击：包装 performClick
-                clicks[i] = () -> {
+                clicks[idx] = () -> {
                     try { tab.performClick(); } catch (Throwable t) {
-                        XposedBridge.log(TAG + " click[" + i + "]: " + t);
+                        XposedBridge.log(TAG + " click[" + idx + "]: " + t);
                     }
                 };
                 // 捕获图标/文字：扫子树取第一个非空 Drawable 与 TextView
                 if (tab instanceof ViewGroup) {
                     MainHook.walk((ViewGroup) tab, v -> {
-                        if (icons[i] == null && v instanceof android.widget.ImageView) {
+                        if (icons[idx] == null && v instanceof android.widget.ImageView) {
                             android.graphics.drawable.Drawable d =
                                 ((android.widget.ImageView) v).getDrawable();
-                            if (d != null) icons[i] = d;
+                            if (d != null) icons[idx] = d;
                         }
-                        if (labels[i] == null && v instanceof TextView) {
+                        if (labels[idx] == null && v instanceof TextView) {
                             CharSequence cs = ((TextView) v).getText();
-                            if (cs != null && cs.length() > 0) labels[i] = cs.toString();
+                            if (cs != null && cs.length() > 0) labels[idx] = cs.toString();
                         }
                     });
                 } else if (tab instanceof TextView) {
                     CharSequence cs = ((TextView) tab).getText();
-                    if (cs != null) labels[i] = cs.toString();
+                    if (cs != null) labels[idx] = cs.toString();
                 }
-                if (labels[i] == null) labels[i] = "Tab" + (i + 1);
+                if (labels[idx] == null) labels[idx] = "Tab" + (idx + 1);
             }
 
             // ---- 内容区右移腾位 ----
@@ -82,10 +83,11 @@ public final class SideRailInstaller {
             shift.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            final SideRailView rail = new SideRailView(act, labels, icons, clicks,
+            final SideRailView[] railRef = new SideRailView[1];
+            railRef[0] = new SideRailView(act, labels, icons, clicks,
                 p -> {
-                    float w = MainHook.dp(rail, SideRailView.W_NARROW)
-                            + p * (MainHook.dp(rail, SideRailView.W_WIDE) - MainHook.dp(rail, SideRailView.W_NARROW));
+                    float w = MainHook.dp(railRef[0], SideRailView.W_NARROW)
+                            + p * (MainHook.dp(railRef[0], SideRailView.W_WIDE) - MainHook.dp(railRef[0], SideRailView.W_NARROW));
                     // 重构模式：margin-left 联动（内容被挤压而非平移，对齐设计稿 .panel 变宽）
                     ViewGroup.LayoutParams lp = shift.getLayoutParams();
                     if (lp != null && lp instanceof FrameLayout.LayoutParams) {
@@ -95,6 +97,7 @@ public final class SideRailInstaller {
                         shift.setTranslationX(w);
                     }
                 });
+            final SideRailView rail = railRef[0];
             installed.put(act, rail);
 
             // rail 挂到 decor 左缘（覆盖全高）

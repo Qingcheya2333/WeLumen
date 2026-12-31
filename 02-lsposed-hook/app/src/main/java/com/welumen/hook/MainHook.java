@@ -156,7 +156,12 @@ public final class MainHook implements IXposedHookLoadPackage {
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 android.view.WindowManager.LayoutParams lp = w.getAttributes();
                 lp.flags |= android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                lp.blurBehindRadius = 60; // 设计稿 blur(8px)@1x → 等效 60 物理像素（已折算 dpr）
+                // blurBehindRadius 是 API 31 字段，部分 android.jar 编译签名不全 → 反射写
+                try {
+                    java.lang.reflect.Field f = android.view.WindowManager.LayoutParams.class
+                        .getField("blurBehindRadius");
+                    f.setInt(lp, 60); // 设计稿 blur(8px)@1x → 等效 60 物理像素
+                } catch (Throwable ignored) {}
                 w.setAttributes(lp);
                 try {
                     // Android 12+ cross-window blur tint
